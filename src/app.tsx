@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, measureElement, Text, useApp, useInput, useStdout } from 'ink'
 import type { DOMElement } from 'ink'
 import wrapAnsi from 'wrap-ansi'
-import { ApiError, errorMessage, TextlogApi } from './api'
+import { ApiError, errorMessage, isPost, TextlogApi } from './api'
 import { clampSelection, Editor, Footer, Header, isAsciiArtPost, Menu, Message, Note, PartialNote, ProfileHeader, RichText, Spinner, terminalSafeText, tokenizeRichText } from './components'
 import type { Config } from './config'
 import { saveConfig } from './config'
@@ -10,8 +10,8 @@ import { useRemote } from './hooks'
 import { ScreenInputBoundary, useScreenActive, useScreenInput } from './input'
 import { initialState, reducer } from './state'
 import { palette } from './theme'
-import type { CurrentUser, Envelope, Post, ReportReason, Screen } from './types'
-import { buildReplyThread, openBrowser, validatePost } from './utils'
+import type { Collection, CurrentUser, Envelope, FeedKind, Post, ReportReason, Screen, TagReference, UserReference } from './types'
+import { buildReplyThread, openBrowser, relativeTime, validatePost } from './utils'
 
 type Shared = {
   api: TextlogApi; config: Config; setConfig(config: Config): Promise<void>; me?: CurrentUser; refreshMe(): void
@@ -21,7 +21,8 @@ type Shared = {
 export function App({ initialConfig }: { initialConfig: Config }) {
   const [config, setConfigState] = useState(initialConfig)
   const api = useMemo(() => new TextlogApi(config.baseUrl, config.token), [config.baseUrl, config.token])
-  const [state, dispatch] = useReducer(reducer, initialState)
+  const startingTab = initialConfig.token ? initialConfig.lastTab || 'hot' : 'hot'
+  const [state, dispatch] = useReducer(reducer, { ...initialState, stack: [{ kind: 'feed', feed: startingTab }] })
   const { exit } = useApp()
   const { stdout } = useStdout()
   const meRemote = useRemote<Envelope<CurrentUser | undefined>>(
@@ -30,6 +31,10 @@ export function App({ initialConfig }: { initialConfig: Config }) {
   )
   const me = meRemote.data?.data
   const screen = state.stack.at(-1)!
+  const openFeed = (feed: FeedKind) => {
+    dispatch({ type: 'replace', screen: { kind: 'feed', feed } })
+    if (config.token && config.lastTab !== feed) void updateConfig({ ...config, lastTab: feed })
+  }
   const editing = screen.kind === 'compose' || screen.kind === 'login' || screen.kind === 'settings' || screen.kind === 'account' || (screen.kind === 'search' && screen.query === undefined)
   useInput((input, key) => {
     if (editing) return
@@ -38,9 +43,11 @@ export function App({ initialConfig }: { initialConfig: Config }) {
     else if (input === '/') dispatch({ type: 'push', screen: { kind: 'search' } })
     else if (input === 'w') dispatch({ type: 'push', screen: me ? { kind: 'compose' } : { kind: 'login' } })
     else if (input === '0' && me) dispatch({ type: 'push', screen: { kind: 'profile', handle: me.handle } })
-    else if (input === '1') dispatch({ type: 'replace', screen: { kind: 'feed', feed: 'latest' } })
-    else if (input === '2') dispatch({ type: 'replace', screen: { kind: 'feed', feed: 'hot' } })
-    else if (input === '3') dispatch({ type: 'push', screen: { kind: 'live' } })
+    else if (input === '1') openFeed(config.token ? 'for-you' : 'hot')
+    else if (input === '2') openFeed(config.token ? 'to-me' : 'latest')
+    else if (input === '3') config.token ? openFeed('hot') : dispatch({ type: 'push', screen: { kind: 'live' } })
+    else if (input === '4' && config.token) openFeed('latest')
+    else if (input === '5' && config.token) dispatch({ type: 'push', screen: { kind: 'live' } })
     else if (input === 'a') dispatch({ type: 'push', screen: me ? { kind: 'account' } : { kind: 'login' } })
   })
   const updateConfig = async (next: Config) => { await saveConfig(next); setConfigState(next) }
@@ -48,7 +55,7 @@ export function App({ initialConfig }: { initialConfig: Config }) {
     push: next => dispatch({ type: 'push', screen: next }), back: () => dispatch({ type: 'back' }),
     status: (text, error) => dispatch({ type: 'status', text, error }), p: palette(config.theme) }
   return <Box flexDirection="column" height={stdout?.rows || 24} overflowY="hidden">
-    <Header active={screenTitle(screen)} handle={me?.handle} p={shared.p} />
+    <Header active={screenTitle(screen)} handle={me?.handle} authenticated={!!config.token} p={shared.p} />
     {state.status && <Message {...state.status} p={shared.p} />}
     <Box flexGrow={1} flexShrink={1} flexBasis={0} minHeight={0} flexDirection="column" overflowY="hidden">
       {state.stack.map((stackScreen, index) => {
@@ -93,6 +100,38 @@ function QuoteLine({ post, p, focusedTarget = -1, arrow = false }: { post: Post;
     <Text color={p.muted}>: </Text>
     <RichText body={post.body.replace(/\s+/g, ' ')} p={p} muted focusedTarget={focusedTarget >= 3 ? focusedTarget - 3 : -1} literal={isAsciiArtPost(post)} />
   </>
+}
+
+function PartialMetaLine({ post, s }: { post: Post; s: Shared }) {
+  const replies = `${post.reply_count} ${post.reply_count === 1 ? 'reply' : 'replies'}`
+  return <Text color={s.p.accentDark} wrap="truncate">@{post.author.handle}  {relativeTime(post.created_at)} · {replies}  reply</Text>
+}
+
+function PartialQuotedCard({ owner, quote, height, ownerBodyLines, quoteBodyLines, s }: {
+  owner: Post; quote: Post; height: number; ownerBodyLines: string[]; quoteBodyLines: string[]; s: Shared
+}) {
+  if (height <= 1) return <Box height={1} flexShrink={0} borderStyle="round" borderTop={false} borderColor={s.p.bg} />
+  const contentRows = height - 1 // the outer card's bottom border occupies one row
+  const quoteRows = 1 + quoteBodyLines.length
+  const visibleQuoteRows = Math.min(contentRows, quoteRows)
+  const visibleOwnerRows = contentRows - visibleQuoteRows
+  const showOwnerMeta = visibleOwnerRows > ownerBodyLines.length
+  const ownerBodyCapacity = visibleOwnerRows - (showOwnerMeta ? 1 : 0)
+  const visibleOwnerBody = ownerBodyCapacity > 0 ? ownerBodyLines.slice(-ownerBodyCapacity) : []
+  const showQuoteMeta = visibleQuoteRows > quoteBodyLines.length
+  const quoteBodyCapacity = visibleQuoteRows - (showQuoteMeta ? 1 : 0)
+  const visibleQuoteBody = quoteBodyCapacity > 0 ? quoteBodyLines.slice(-quoteBodyCapacity) : []
+  return <Box height={height} flexShrink={0} flexDirection="column" paddingX={1}
+    borderStyle="round" borderTop={false} borderColor={s.p.bg}>
+    {showOwnerMeta && <PartialMetaLine post={owner} s={s} />}
+    {visibleOwnerBody.map((line, index) => <Text key={`owner-${index}`} wrap="truncate">{line}</Text>)}
+    <Box height={visibleQuoteRows} paddingLeft={2} flexShrink={0}>
+      <Box height={visibleQuoteRows} flexGrow={1} flexDirection="column" backgroundColor={s.p.quoteBg}>
+        {showQuoteMeta && <PartialMetaLine post={quote} s={s} />}
+        {visibleQuoteBody.map((line, index) => <Text key={`quote-${index}`} color={s.p.quoteText} wrap="truncate">{line}</Text>)}
+      </Box>
+    </Box>
+  </Box>
 }
 
 function PostList({ posts, selected, s, empty = 'No notes here.', focusedTarget = -1, depths, moreCounts, quotes, tops, parents }: { posts: Post[]; selected: number; s: Shared; empty?: string; focusedTarget?: number; depths?: number[]; moreCounts?: number[]; quotes?: boolean[]; tops?: boolean[]; parents?: (Post | null | undefined)[] }) {
@@ -143,15 +182,21 @@ function PostList({ posts, selected, s, empty = 'No notes here.', focusedTarget 
   }
   if (!posts.length) return <Box padding={1}><Text color={s.p.muted}>{empty}</Text></Box>
   const boundsFor = (edge: 'top' | 'bottom', index: number) => {
-    if (edge === 'top') return { renderStart: index, end: endFrom(index) }
+    // A quoted parent is a selectable entry, but visually belongs to the post
+    // immediately before it. Anchor the whole pair so pagination never renders
+    // the quote (or its post) as a detached partial row.
+    const anchor = quotes?.[index] && index > 0 ? index - 1 : index
+    if (edge === 'top') return { renderStart: anchor, end: endFrom(anchor) }
     const end = index + 1
-    let renderStart = index
-    let used = Math.min(noteHeight(index), availableRows)
+    let renderStart = anchor
+    let used = Math.min(noteHeight(anchor), availableRows)
     while (renderStart > 0) {
-      const previousHeight = Math.min(noteHeight(renderStart - 1), availableRows)
+      const previous = renderStart - 1
+      const previousAnchor = quotes?.[previous] && previous > 0 ? previous - 1 : previous
+      const previousHeight = Math.min(noteHeight(previousAnchor), availableRows)
       if (used + previousHeight > availableRows) break
       used += previousHeight
-      renderStart--
+      renderStart = previousAnchor
     }
     return { renderStart, end }
   }
@@ -182,6 +227,12 @@ function PostList({ posts, selected, s, empty = 'No notes here.', focusedTarget 
     ? wrapAnsi((isAsciiArtPost(partialPost) ? terminalSafeText(partialPost.body) : tokenizeRichText(terminalSafeText(partialPost.body)).map(token => token.text).join('')) || ' ', contentWidth(renderStart - 1),
       { trim: false, hard: true }).split('\n')
     : []
+  const partialOwnerIndex = quotes?.[renderStart - 1] ? renderStart - 2 : -1
+  const partialOwner = partialOwnerIndex >= 0 ? posts[partialOwnerIndex] : undefined
+  const partialOwnerLines = partialOwner
+    ? wrapAnsi((isAsciiArtPost(partialOwner) ? terminalSafeText(partialOwner.body) : tokenizeRichText(terminalSafeText(partialOwner.body)).map(token => token.text).join('')) || ' ', contentWidth(partialOwnerIndex),
+      { trim: false, hard: true }).split('\n')
+    : []
   const visibleRows = Array.from({ length: end - renderStart }, (_, offset) => Math.min(noteHeight(renderStart + offset), availableRows))
     .reduce((a, b) => a + b, 0)
   const bottomPartialHeight = bottomAnchored ? 0 : Math.max(0, availableRows - visibleRows)
@@ -198,7 +249,9 @@ function PostList({ posts, selected, s, empty = 'No notes here.', focusedTarget 
     : content
   return <Box ref={viewportRef} flexGrow={1} flexShrink={1} flexBasis={0} minHeight={0} overflowY="hidden" flexDirection="column"
     justifyContent={bottomAnchored ? 'flex-end' : 'flex-start'}>
-    {partialPost && partialHeight > 0 && withReplyGuide(<PartialNote edge="top" post={partialPost} height={partialHeight} bodyLines={partialLines} p={s.p} />, renderStart - 1, partialHeight)}
+    {partialPost && partialHeight > 0 && (quotes?.[renderStart - 1] && partialOwner
+      ? withReplyGuide(<PartialQuotedCard owner={partialOwner} quote={partialPost} height={partialHeight} ownerBodyLines={partialOwnerLines} quoteBodyLines={partialLines} s={s} />, renderStart - 2, partialHeight)
+      : withReplyGuide(<PartialNote edge="top" post={partialPost} height={partialHeight} bodyLines={partialLines} p={s.p} />, renderStart - 1, partialHeight))}
     {visiblePosts.map((post, offset) => {
       const index = renderStart + offset
       if (quotes?.[index] && index > 0) return null
@@ -299,12 +352,19 @@ function Pagination({ page, previous, next, loading, s }: { page: number; previo
   </Text></Box>
 }
 
-function FeedScreen({ kind, s }: { kind: 'latest' | 'hot'; s: Shared }) {
+function FeedScreen({ kind, s }: { kind: FeedKind; s: Shared }) {
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState(0)
   const cursor = cursors[page]
-  const remote = useRemote(signal => kind === 'latest' ? s.api.latest(20, cursor, signal) : s.api.hot(20, cursor, signal), [s.api, kind, cursor])
+  const remote = useRemote<Collection<Post>>(async signal => {
+    if (kind === 'latest') return s.api.latest(20, cursor, signal)
+    if (kind === 'hot') return s.api.hot(20, cursor, signal)
+    const activities = kind === 'for-you'
+      ? await s.api.forYou(20, cursor, signal)
+      : await s.api.toMe(20, cursor, signal)
+    return { data: activities.data.map(activity => activity.payload).filter(isPost), pagination: activities.pagination }
+  }, [s.api, kind, cursor])
   const entries = withParentQuotes(remote.data?.data || [])
   const posts = entries.map(entry => entry.post)
   const next = () => {
@@ -402,24 +462,42 @@ function PostScreen({ id, s }: { id: number; s: Shared }) {
 }
 
 function ProfileScreen({ handle, s }: { handle: string; s: Shared }) {
+  const ownProfile = s.me?.handle.toLowerCase() === handle.toLowerCase()
   const remote = useRemote(async signal => {
-    const [profile, notes, replies] = await Promise.all([s.api.profile(handle, signal), s.api.userNotes(handle, 100, undefined, signal), s.api.userReplies(handle, 100, undefined, signal)])
-    return { profile: profile.data, notes: notes.data, replies: replies.data }
-  }, [s.api, handle])
+    const [profile, notes, replies, following, tags, followers, blocks] = await Promise.all([
+      s.api.profile(handle, signal),
+      s.api.userNotes(handle, 100, undefined, signal),
+      s.api.userReplies(handle, 100, undefined, signal),
+      s.api.userFollowing(handle, 100, undefined, signal),
+      s.api.userFollowingTags(handle, 100, undefined, signal),
+      s.api.userFollowers(handle, 100, undefined, signal),
+      ownProfile ? s.api.userBlocks(handle, 100, undefined, signal) : Promise.resolve(undefined),
+    ])
+    return { profile: profile.data, notes: notes.data, replies: replies.data, following: following.data, tags: tags.data, followers: followers.data, blocks: blocks?.data || [] }
+  }, [s.api, handle, ownProfile])
   const [activeTab, setActiveTab] = useState(0)
   const [focusedTab, setFocusedTab] = useState<number>()
   const [selected, setSelected] = useState(0)
+  const tabs = remote.data ? [
+    `${remote.data.profile.post_count} ${remote.data.profile.post_count === 1 ? 'note' : 'notes'}`,
+    `${remote.data.profile.replies_count} ${remote.data.profile.replies_count === 1 ? 'reply' : 'replies'}`,
+    `${remote.data.profile.following_user_count} following ${remote.data.profile.following_user_count === 1 ? 'user' : 'users'}`,
+    `${remote.data.profile.following_tag_count} following ${remote.data.profile.following_tag_count === 1 ? 'tag' : 'tags'}`,
+    `${remote.data.profile.follower_count} ${remote.data.profile.follower_count === 1 ? 'follower' : 'followers'}`,
+    ...(ownProfile ? [`${remote.data.profile.blocked_user_count || 0} blocked`] : []),
+  ] : []
   const entries = activeTab === 0
     ? (remote.data?.notes || []).map(post => ({ post, depth: 0, quote: false, parentId: undefined as number | undefined }))
-    : withParentQuotes(remote.data?.replies || [])
+    : activeTab === 1 ? withParentQuotes(remote.data?.replies || []) : []
   const posts = entries.map(entry => entry.post)
-  const target = usePostNavigation(posts, selected, setSelected, s, undefined, remote.reload, undefined, entries.map(entry => entry.parentId), focusedTab === undefined, () => setFocusedTab(1))
+  const postTab = activeTab < 2
+  const target = usePostNavigation(posts, selected, setSelected, s, undefined, remote.reload, undefined, entries.map(entry => entry.parentId), focusedTab === undefined && postTab, () => setFocusedTab(activeTab))
   useScreenInput((input, key) => {
     if (!remote.data) return
     if (focusedTab !== undefined) {
       if (key.upArrow || input === 'k') setFocusedTab(current => Math.max(0, (current ?? 0) - 1))
-      if (key.downArrow || input === 'j') setFocusedTab(current => current === 0 ? 1 : undefined)
-      if (key.return) { setActiveTab(focusedTab); setSelected(0) }
+      if (key.downArrow || input === 'j') setFocusedTab(current => current === tabs.length - 1 ? undefined : (current ?? 0) + 1)
+      if (key.return) { setActiveTab(focusedTab); setSelected(0); setFocusedTab(undefined) }
       return
     }
     if (input === 'f' && s.me) void act(() => s.api.follow(handle, true), s, `Following @${handle}`)
@@ -431,14 +509,74 @@ function ProfileScreen({ handle, s }: { handle: string; s: Shared }) {
   if (remote.loading) return <Spinner p={s.p} />
   if (remote.error || !remote.data) return <Message text={remote.error || 'Profile not found'} error p={s.p} />
   const profile = remote.data.profile
-  return <><ProfileHeader profile={profile} p={s.p} activeTab={activeTab} focusedTab={focusedTab} /><PostList posts={posts} depths={entries.map(entry => entry.depth)} quotes={entries.map(entry => entry.quote)} selected={selected} focusedTarget={target} s={s} /></>
+  const references: (UserReference | TagReference)[] = activeTab === 2 ? remote.data.following
+    : activeTab === 3 ? remote.data.tags
+    : activeTab === 4 ? remote.data.followers
+    : activeTab === 5 ? remote.data.blocks : []
+  return <><ProfileHeader profile={profile} tabs={tabs} p={s.p} activeTab={activeTab} focusedTab={focusedTab} />
+    {postTab
+      ? <PostList posts={posts} depths={entries.map(entry => entry.depth)} quotes={entries.map(entry => entry.quote)} selected={selected} focusedTarget={target} s={s} />
+      : <ReferenceList items={references} selected={selected} setSelected={setSelected} s={s} enabled={focusedTab === undefined} onUpFromFirst={() => setFocusedTab(activeTab)} />}
+  </>
 }
 
 function TagScreen({ tag, s }: { tag: string; s: Shared }) {
-  const remote = useRemote(signal => s.api.tagPosts(tag, 100, undefined, signal), [s.api, tag])
+  const remote = useRemote(async signal => {
+    const [details, notes, followers] = await Promise.all([s.api.tag(tag, signal), s.api.tagPosts(tag, 100, undefined, signal), s.api.tagFollowers(tag, 100, undefined, signal)])
+    return { details: details.data, notes: notes.data, followers: followers.data }
+  }, [s.api, tag])
+  const [activeTab, setActiveTab] = useState(0)
+  const [focusedTab, setFocusedTab] = useState<number>()
   const [selected, setSelected] = useState(0)
-  const target = usePostNavigation(remote.data?.data || [], selected, setSelected, s, undefined, remote.reload)
-  return remote.loading ? <Spinner p={s.p} /> : remote.error ? <Message text={remote.error} error p={s.p} /> : <PostList posts={remote.data?.data || []} selected={selected} focusedTarget={target} s={s} />
+  const notes = remote.data?.notes || []
+  const target = usePostNavigation(notes, selected, setSelected, s, undefined, remote.reload, undefined, undefined, focusedTab === undefined && activeTab === 0, () => setFocusedTab(activeTab))
+  useScreenInput((input, key) => {
+    if (focusedTab === undefined) return
+    if (key.upArrow || input === 'k') setFocusedTab(0)
+    if (key.downArrow || input === 'j') setFocusedTab(current => current === 1 ? undefined : 1)
+    if (key.return) { setActiveTab(focusedTab); setSelected(0); setFocusedTab(undefined) }
+  })
+  if (remote.loading) return <Spinner p={s.p} />
+  if (remote.error || !remote.data) return <Message text={remote.error || 'Tag not found'} error p={s.p} />
+  const details = remote.data.details
+  return <><TabHeader title={`#${details.tag}`} tabs={[
+    `${details.post_count} ${details.post_count === 1 ? 'note' : 'notes'}`,
+    `${details.follower_count} ${details.follower_count === 1 ? 'follower' : 'followers'}`,
+  ]} activeTab={activeTab} focusedTab={focusedTab} s={s} />
+    {activeTab === 0
+      ? <PostList posts={notes} selected={selected} focusedTarget={target} s={s} />
+      : <ReferenceList items={remote.data.followers} selected={selected} setSelected={setSelected} s={s} enabled={focusedTab === undefined} onUpFromFirst={() => setFocusedTab(activeTab)} />}
+  </>
+}
+
+function TabHeader({ title, tabs, activeTab, focusedTab, s }: { title: string; tabs: string[]; activeTab: number; focusedTab?: number; s: Shared }) {
+  return <Box flexDirection="column" paddingX={1} paddingY={1} borderStyle="single" borderTop={false} borderLeft={false} borderRight={false} borderColor={s.p.soft}>
+    <Text bold color={s.p.accent}>{title}</Text>
+    <Box marginTop={1} gap={2}>{tabs.map((tab, index) => <Text key={tab} bold color={activeTab === index ? s.p.accentDark : s.p.muted} inverse={focusedTab === index}>{tab}</Text>)}</Box>
+  </Box>
+}
+
+function ReferenceList({ items, selected, setSelected, s, enabled, onUpFromFirst }: { items: (UserReference | TagReference)[]; selected: number; setSelected: React.Dispatch<React.SetStateAction<number>>; s: Shared; enabled: boolean; onUpFromFirst(): void }) {
+  useScreenInput((input, key) => {
+    if (!enabled) return
+    if (key.downArrow || input === 'j') setSelected(current => clampSelection(current + 1, items.length))
+    if (key.upArrow || input === 'k') selected === 0 ? onUpFromFirst() : setSelected(current => clampSelection(current - 1, items.length))
+    if (input === 'g') setSelected(0)
+    if (input === 'G') setSelected(Math.max(0, items.length - 1))
+    const item = items[selected]
+    if ((key.return || key.rightArrow || input === 'l') && item) 'handle' in item ? s.push({ kind: 'profile', handle: item.handle }) : s.push({ kind: 'tag', tag: item.tag })
+    if (input === 'o' && item) void openBrowser(item.url)
+  })
+  if (!items.length) return <Box padding={1}><Text color={s.p.muted}>Nothing here yet.</Text></Box>
+  const start = Math.max(0, Math.min(selected - 5, items.length - 12))
+  return <Box flexDirection="column" paddingX={1} overflowY="hidden">
+    {items.slice(start, start + 12).map((item, offset) => {
+      const index = start + offset
+      const label = 'handle' in item ? `@${item.handle}` : `#${item.tag}`
+      const context = 'tag' in item ? ` · ${item.post_count} ${item.post_count === 1 ? 'note' : 'notes'} · ${item.follower_count} ${item.follower_count === 1 ? 'follower' : 'followers'}` : ''
+      return <Text key={item.api_url} color={index === selected ? s.p.accentDark : s.p.ink} inverse={index === selected}>{label}{context}</Text>
+    })}
+  </Box>
 }
 
 function LiveScreen({ s }: { s: Shared }) {
@@ -528,11 +666,11 @@ function SettingsScreen({ s }: { s: Shared }) {
 function HelpScreen({ s }: { s: Shared }) {
   return <Box flexDirection="column" padding={1} gap={1}>
     <Text bold color={s.p.accentDark}>textlog · a quieter place for your thoughts</Text>
-    <Text>0 profile   1 latest   2 hot   3 live   / search   w write   a account</Text>
+    <Text>{s.config.token ? '0 profile   1 for you   2 to me   3 hot   4 latest   5 live' : '1 hot   2 latest   3 live'}   / search   w write   a account</Text>
     <Text>↑↓ j/k move   Enter/l open   h/q back   g/G first/last   p/n page   R refresh</Text>
     <Text>In a thread: Tab/Shift+Tab cycles URLs, #hashtags, and @mentions; Enter opens the focused target.</Text>
     <Text>r reply   u author profile   o browser   f follow   b block   e edit   d delete   ! report</Text>
-    <Text color={s.p.muted}>The public API does not expose for-you, to-me, activity, notifications, tag follows, or advanced account management. Open the web app for those features and to create an account.</Text>
+    <Text color={s.p.muted}>The activity tabs require sign-in. Open the web app for advanced account management and to create an account.</Text>
     <Text color={s.p.accent}>API: {s.config.baseUrl}/api · , settings (from account)</Text>
   </Box>
 }

@@ -5,16 +5,18 @@ import type { Palette } from './theme'
 import type { Post, Profile } from './types'
 import { codePointLength, relativeTime } from './utils'
 
-export function Header({ active, handle, p }: { active: string; handle?: string; p: Palette }) {
+export function Header({ active, handle, authenticated = false, p }: { active: string; handle?: string; authenticated?: boolean; p: Palette }) {
   return <Box flexShrink={0} borderStyle="single" borderTop={false} borderLeft={false} borderRight={false} borderColor={p.soft} paddingX={1} justifyContent="space-between">
     <Box gap={2}>
       <Text bold color={p.accent}>&gt;_ textlog</Text>
       <Box gap={2}>
-        <Text bold color={active === 'latest' ? p.accentDark : p.muted}>1 latest</Text>
-        <Text bold color={active === 'hot' ? p.accentDark : p.muted}>2 hot</Text>
-        <Text bold color={active === 'live' ? p.accentDark : p.muted}>3 live</Text>
+        {authenticated && <Text bold color={active === 'for-you' ? p.accentDark : p.muted}>1 for you</Text>}
+        {authenticated && <Text bold color={active === 'to-me' ? p.accentDark : p.muted}>2 to me</Text>}
+        <Text bold color={active === 'hot' ? p.accentDark : p.muted}>{authenticated ? 3 : 1} hot</Text>
+        <Text bold color={active === 'latest' ? p.accentDark : p.muted}>{authenticated ? 4 : 2} latest</Text>
+        <Text bold color={active === 'live' ? p.accentDark : p.muted}>{authenticated ? 5 : 3} live</Text>
       </Box>
-      {!['latest', 'hot', 'live'].includes(active) && <Text color={p.muted}>{active}</Text>}
+      {!['for-you', 'to-me', 'latest', 'hot', 'live'].includes(active) && <Text color={p.muted}>{active}</Text>}
     </Box>
     <Text bold={!!handle} color={handle && active === `@${handle}` ? p.accentDark : p.muted}>{handle ? `0 @${handle}` : 'guest'}</Text>
   </Box>
@@ -61,7 +63,7 @@ export function isAsciiArtPost(post: Pick<Post, 'body' | 'tags'>) {
 export function tokenizeRichText(body: string): RichToken[] {
   const tokens: RichToken[] = []
   // Keep inline code ahead of link parsing so examples such as `example.com` remain code.
-  const pattern = /(`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/)?[^\s)]+\)|https?:\/\/[^\s]+|(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z]{2,})(?:\/[^\s]*)?|[#@][A-Za-z0-9_]+)/gi
+  const pattern = /(`[^`\n]+`|\[(?:\\[^\n]|[^\]\\\n])+\]\((?:https?:\/\/)?[^\s)]+\)|https?:\/\/[^\s]+|(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z]{2,})(?:\/[^\s]*)?|[#@][A-Za-z0-9_]+)/gi
   let offset = 0
   for (const match of body.matchAll(pattern)) {
     const index = match.index
@@ -69,8 +71,9 @@ export function tokenizeRichText(body: string): RichToken[] {
     const value = match[0]
     if (value.startsWith('`')) tokens.push({ kind: 'code', text: value })
     else if (value.startsWith('[')) {
-      const parsed = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(value)!
-      tokens.push({ kind: 'link', text: parsed[1], url: /^https?:\/\//i.test(parsed[2]) ? parsed[2] : `https://${parsed[2]}` })
+      const parsed = /^\[((?:\\[^\n]|[^\]\\\n])+)\]\(([^)]+)\)$/.exec(value)!
+      const label = parsed[1].replace(/\\([\\[\]])/g, '$1')
+      tokens.push({ kind: 'link', text: label, url: /^https?:\/\//i.test(parsed[2]) ? parsed[2] : `https://${parsed[2]}` })
     }
     else if (/^[#@]/.test(value)) tokens.push({ kind: 'reference', text: value })
     else tokens.push({ kind: 'link', text: value, url: /^https?:\/\//i.test(value) ? value : `https://${value}` })
@@ -95,7 +98,7 @@ export function RichText({ body, p, muted = false, focusedTarget = -1, color, li
   })}</Text>
 }
 
-export function ProfileHeader({ profile, p, activeTab = 0, focusedTab }: { profile: Profile; p: Palette; activeTab?: number; focusedTab?: number }) {
+export function ProfileHeader({ profile, p, tabs, activeTab = 0, focusedTab }: { profile: Profile; p: Palette; tabs?: string[]; activeTab?: number; focusedTab?: number }) {
   const bio = profile.bio.replace(/\r\n?/g, '\n').replace(/\t/g, '    ')
   return <Box flexDirection="column" paddingX={1} paddingY={1} borderStyle="single" borderTop={false} borderLeft={false} borderRight={false} borderColor={p.soft}>
     <Box>
@@ -104,11 +107,9 @@ export function ProfileHeader({ profile, p, activeTab = 0, focusedTab }: { profi
     <Box marginTop={bio ? 1 : 0}>
       {bio ? <RichText body={bio} p={p} muted /> : <Text color={p.muted} italic>No bio yet.</Text>}
     </Box>
-    <Box marginTop={1} gap={2}>
-      <Text bold color={activeTab === 0 ? p.accentDark : p.muted} inverse={focusedTab === 0}>{profile.post_count} {profile.post_count === 1 ? 'note' : 'notes'}</Text>
-      <Text bold color={activeTab === 1 ? p.accentDark : p.muted} inverse={focusedTab === 1}>{profile.replies_count} {profile.replies_count === 1 ? 'reply' : 'replies'}</Text>
-      <Text color={p.muted}>{profile.follower_count} {profile.follower_count === 1 ? 'follower' : 'followers'}</Text>
-      <Text color={p.muted}>{profile.following_count} following</Text>
+    <Box marginTop={1} gap={2} flexWrap="wrap">
+      {(tabs || [`${profile.post_count} ${profile.post_count === 1 ? 'note' : 'notes'}`, `${profile.replies_count} ${profile.replies_count === 1 ? 'reply' : 'replies'}`]).map((tab, index) =>
+        <Text key={tab} bold color={activeTab === index ? p.accentDark : p.muted} inverse={focusedTab === index}>{tab}</Text>)}
     </Box>
   </Box>
 }
@@ -130,29 +131,22 @@ export function Note({ post, parent, selected, p, context, focusedTarget = -1, h
 }
 
 export function PartialNote({ post, p, height, bodyLines, edge }: { post: Post; p: Palette; height: number; bodyLines: string[]; edge: 'top' | 'bottom' }) {
-  if (height <= 1) return <Box height={1} flexShrink={0} paddingX={1}>{edge === 'top'
-    ? <Text color={p.muted} wrap="truncate">↑ … @{post.author.handle}</Text>
-    : <Text wrap="truncate"><Text bold color={p.accentDark}>@{post.author.handle}</Text><Text color={p.muted}> … ↓</Text></Text>
-  }</Box>
+  if (height <= 1) return <Box height={1} flexShrink={0} borderStyle="round"
+    borderTop={edge === 'top' ? false : undefined} borderBottom={edge === 'bottom' ? false : undefined} borderColor={p.bg} />
   if (edge === 'bottom') {
-    if (height === 2) return <Box height={2} flexShrink={0} paddingX={1} flexDirection="column"><PartialNoteMeta post={post} p={p} /><Text color={p.muted}>… ↓</Text></Box>
-    const bodyCapacity = Math.max(0, height - 3)
+    if (height === 2) return <Box height={2} flexShrink={0} paddingX={1} flexDirection="column" borderStyle="round" borderBottom={false} borderColor={p.bg}><PartialNoteMeta post={post} p={p} /></Box>
+    const bodyCapacity = Math.max(0, height - 2)
     return <Box height={height} flexShrink={0} overflowY="hidden" flexDirection="column" paddingX={1}
       borderStyle="round" borderBottom={false} borderColor={p.bg}>
       <PartialNoteMeta post={post} p={p} />
       {bodyLines.slice(0, bodyCapacity).map((line, index) => <Text key={index} wrap="truncate">{line}</Text>)}
-      <Text color={p.muted} wrap="truncate">… ↓</Text>
     </Box>
   }
   const contentRows = height - 1 // borderBottom is the only vertical border
-  const showReply = contentRows >= 3
-  const bodyCapacity = Math.max(0, contentRows - 1 - (showReply ? 1 : 0))
-  const tail = bodyLines.slice(-bodyCapacity)
+  const tail = bodyLines.slice(-contentRows)
   return <Box height={height} flexShrink={0} overflowY="hidden" flexDirection="column" paddingX={1}
     borderStyle="round" borderTop={false} borderColor={p.bg}>
-    <Text color={p.muted} wrap="truncate">↑ … @{post.author.handle}</Text>
     {tail.map((line, index) => <Text key={index} wrap="truncate">{line}</Text>)}
-    {showReply && <Text color={p.muted}>{post.reply_count ? `${post.reply_count} ${post.reply_count === 1 ? 'reply' : 'replies'}` : 'reply'}</Text>}
   </Box>
 }
 

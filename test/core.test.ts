@@ -19,10 +19,11 @@ describe('configuration', () => {
   test('environment overrides stored values without changing them', async () => {
     const root = await mkdtemp(join(tmpdir(), 'textlog-test-'))
     const env = { XDG_CONFIG_HOME: root }
-    await saveConfig({ baseUrl: 'https://stored.example', theme: 'dark', token: 'stored' }, env)
+    await saveConfig({ baseUrl: 'https://stored.example', theme: 'dark', token: 'stored', lastTab: 'to-me' }, env)
     const loaded = await loadConfig({ ...env, TEXTLOG_URL: 'https://override.example', TEXTLOG_TOKEN: 'env' })
     expect(loaded.baseUrl).toBe('https://override.example')
     expect(loaded.token).toBe('env')
+    expect(loaded.lastTab).toBe('to-me')
     expect(JSON.parse(await readFile(configPath(env), 'utf8')).token).toBe('stored')
     if (process.platform !== 'win32') expect((await stat(configPath(env))).mode & 0o777).toBe(0o600)
   })
@@ -37,6 +38,38 @@ describe('API client', () => {
     await api.search('quiet thoughts', 20, 'abc')
     expect(seen?.[0]).toBe('https://example.test/api/v1/search?q=quiet+thoughts&limit=20&cursor=abc')
     expect(new Headers(seen?.[1].headers).get('authorization')).toBe('Bearer secret')
+  })
+  test('requests authenticated activity tabs with pagination', async () => {
+    const seen: string[] = []
+    const api = new TextlogApi('https://example.test', 'secret', (async (url: any) => {
+      seen.push(String(url)); return Response.json({ data: [], has_unread: false, pagination: { next_cursor: null } })
+    }) as typeof fetch)
+    await api.forYou(10, 'first')
+    await api.toMe()
+    expect(seen).toEqual([
+      'https://example.test/api/v1/activities/for-you?limit=10&cursor=first',
+      'https://example.test/api/v1/activities/to-me?limit=20',
+    ])
+  })
+  test('requests user relationships and tag followers', async () => {
+    const seen: string[] = []
+    const api = new TextlogApi('https://example.test', 'secret', (async (url: any) => {
+      seen.push(String(url)); return Response.json({ data: [], pagination: { next_cursor: null } })
+    }) as typeof fetch)
+    await api.userFollowing('a/b', 10, 'next')
+    await api.userFollowingTags('david')
+    await api.userFollowers('david')
+    await api.userBlocks('david')
+    await api.tag('small web')
+    await api.tagFollowers('small web')
+    expect(seen).toEqual([
+      'https://example.test/api/v1/users/a%2Fb/following/users?limit=10&cursor=next',
+      'https://example.test/api/v1/users/david/following/tags?limit=20',
+      'https://example.test/api/v1/users/david/followers?limit=20',
+      'https://example.test/api/v1/users/david/blocks?limit=20',
+      'https://example.test/api/v1/tags/small%20web',
+      'https://example.test/api/v1/tags/small%20web/followers?limit=20',
+    ])
   })
   test('parses structured errors and retry-after', async () => {
     const api = new TextlogApi('https://example.test', undefined, (async () => Response.json({ error: { code: 'rate_limited', message: 'Slow down' } }, { status: 429, headers: { 'retry-after': '12' } })) as unknown as typeof fetch)
@@ -69,6 +102,7 @@ describe('domain helpers', () => {
     expect(relativeTime('2026-01-01T00:00:00Z', Date.parse('2026-01-01T00:02:00Z'))).toBe('2m')
     expect(redact('Bearer secret', 'secret')).toBe('Bearer [redacted]')
     const pushed = reducer(initialState, { type: 'push', screen: { kind: 'help' } })
+    expect(initialState.stack[0]).toEqual({ kind: 'feed', feed: 'hot' })
     expect(reducer(pushed, { type: 'back' }).stack).toHaveLength(1)
   })
   test('parses CLI flags', () => {
@@ -76,9 +110,10 @@ describe('domain helpers', () => {
     expect(() => parseArgs(['--wat'])).toThrow('Unknown')
   })
   test('linkifies markdown, URLs, and domains without touching inline code', () => {
-    const tokens = tokenizeRichText('See [small PRs](getsmall.xyz/post/one), https://textlog.cc and `example.com` with @david.')
+    const tokens = tokenizeRichText('See [small PRs](getsmall.xyz/post/one), [Anthropic Risk August 2026 \\[pdf\\]](www-cdn.anthropic.com/report.pdf), https://textlog.cc and `example.com` with @david.')
     expect(tokens.filter(token => token.kind === 'link')).toEqual([
       { kind: 'link', text: 'small PRs', url: 'https://getsmall.xyz/post/one' },
+      { kind: 'link', text: 'Anthropic Risk August 2026 [pdf]', url: 'https://www-cdn.anthropic.com/report.pdf' },
       { kind: 'link', text: 'https://textlog.cc', url: 'https://textlog.cc' },
     ])
     expect(tokens.some(token => token.kind === 'code' && token.text === '`example.com`')).toBeTrue()

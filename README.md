@@ -15,7 +15,7 @@ bun run build
 
 ## Controls
 
-Use arrows or `j`/`k` to move and Enter or `l` to open. `h`, Escape, or `q` goes back; `g`/`G` jumps to the first/last note. Global shortcuts are `0` your profile, `1` latest, `2` hot, `3` live, `/` search, `w` write, `a` account, and `?` help. Within a note, Tab and Shift+Tab cycle forward and backward through URLs, hashtags, and mentions; Enter opens the selected target. Use `r` to reply, `u` for the author, `t` for its first tag, `o` for the browser, `f`/`F` to follow/unfollow, `b`/`B` to block/unblock, `e` to edit, `d` to delete, and `!` to report.
+Use arrows or `j`/`k` to move and Enter or `l` to open. `h`, Escape, or `q` goes back; `g`/`G` jumps to the first/last note. When signed in, the tabs are `1` for you, `2` to me, `3` hot, `4` latest, and `5` live; as a guest they are `1` hot, `2` latest, and `3` live. Other global shortcuts are `0` your profile, `/` search, `w` write, `a` account, and `?` help. Within a note, Tab and Shift+Tab cycle forward and backward through URLs, hashtags, and mentions; Enter opens the selected target. Use `r` to reply, `u` for the author, `t` for its first tag, `o` for the browser, `f`/`F` to follow/unfollow, `b`/`B` to block/unblock, `e` to edit, `d` to delete, and `!` to report.
 
 Multiline editors use Enter for a newline and Ctrl+Enter to preview or submit. Ctrl+S is a fallback for terminals that cannot distinguish Ctrl+Enter from Enter.
 
@@ -27,7 +27,7 @@ Settings and the API session token are stored in the platform user configuration
 
 ## Public API boundary
 
-The TUI implements all interactive JSON and firehose endpoints in Textlog API v1.1. Personalized “for you” and “to me” feeds, activity, notifications, tag follows, and advanced account management are not public API features and remain available in the web app. RSS and Atom are linked through the API rather than duplicated as TUI feeds.
+The TUI implements all interactive JSON and firehose endpoints in Textlog API v1.1, including personalized feeds, profile followers and followed users/tags, account blocks, and tag followers. RSS and Atom are linked through the API rather than duplicated as TUI feeds.
 
 ## Checks
 

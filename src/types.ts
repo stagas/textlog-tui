@@ -26,10 +26,17 @@ export type Profile = {
   post_count: number
   replies_count: number
   follower_count: number
+  following_user_count: number
+  following_tag_count: number
   following_count: number
+  blocked_user_count?: number
+  blocked_tag_count?: number
   url: string
   api_url: string
 }
+
+export type UserReference = { handle: string; url: string; api_url: string }
+export type TagReference = { tag: string; post_count: number; follower_count: number; url: string; api_url: string }
 
 export type CurrentUser = {
   handle: string
@@ -40,13 +47,21 @@ export type CurrentUser = {
 }
 
 export type Collection<T> = { data: T[]; pagination: { next_cursor: string | null } }
+export type Activity = {
+  id: string
+  type: 'post' | 'reply' | 'mention' | 'user_follow' | 'tag_follow' | 'signup'
+  created_at: string
+  unread: boolean
+  payload: Post | Record<string, unknown>
+}
+export type ActivityCollection = Collection<Activity> & { has_unread: boolean }
 export type ReplyCollection = Collection<Reply>
 export type Envelope<T> = { data: T }
 export type Session = { token: string; expires_at: string; user: CurrentUser }
 export type ReportReason = 'harassment' | 'spam' | 'impersonation' | 'other'
 export type ApiErrorBody = { error: { code: string; message: string } }
 
-export type FeedKind = 'latest' | 'hot'
+export type FeedKind = 'for-you' | 'to-me' | 'hot' | 'latest'
 export type Screen =
   | { kind: 'feed'; feed: FeedKind }
   | { kind: 'search'; query?: string }

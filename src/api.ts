@@ -1,4 +1,4 @@
-import type { Collection, CurrentUser, Envelope, Post, Profile, ReplyCollection, ReportReason, Session } from './types'
+import type { ActivityCollection, Collection, CurrentUser, Envelope, Post, Profile, ReplyCollection, ReportReason, Session, TagReference, UserReference } from './types'
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public retryAfter?: number) { super(message) }
@@ -29,6 +29,8 @@ export class TextlogApi {
 
   latest(limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>('/feeds/latest', { signal }, { limit, cursor }) }
   hot(limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>('/feeds/hot', { signal }, { limit, cursor }) }
+  forYou(limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<ActivityCollection>('/activities/for-you', { signal }, { limit, cursor }) }
+  toMe(limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<ActivityCollection>('/activities/to-me', { signal }, { limit, cursor }) }
   search(q: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>('/search', { signal }, { q, limit, cursor }) }
   post(id: number, signal?: AbortSignal) { return this.request<Envelope<Post>>(`/posts/${id}`, { signal }) }
   replies(id: number, depth = 1, limit = 100, cursor?: string, signal?: AbortSignal) { return this.request<ReplyCollection>(`/posts/${id}/replies`, { signal }, { depth, limit, cursor }) }
@@ -36,7 +38,13 @@ export class TextlogApi {
   userNotes(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>(`/users/${encodeURIComponent(handle)}/notes`, { signal }, { limit, cursor }) }
   userPosts(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>(`/users/${encodeURIComponent(handle)}/posts`, { signal }, { limit, cursor }) }
   userReplies(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>(`/users/${encodeURIComponent(handle)}/replies`, { signal }, { limit, cursor }) }
+  userFollowing(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<UserReference>>(`/users/${encodeURIComponent(handle)}/following/users`, { signal }, { limit, cursor }) }
+  userFollowingTags(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<TagReference>>(`/users/${encodeURIComponent(handle)}/following/tags`, { signal }, { limit, cursor }) }
+  userFollowers(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<UserReference>>(`/users/${encodeURIComponent(handle)}/followers`, { signal }, { limit, cursor }) }
+  userBlocks(handle: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<UserReference>>(`/users/${encodeURIComponent(handle)}/blocks`, { signal }, { limit, cursor }) }
+  tag(tag: string, signal?: AbortSignal) { return this.request<Envelope<TagReference>>(`/tags/${encodeURIComponent(tag)}`, { signal }) }
   tagPosts(tag: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<Post>>(`/tags/${encodeURIComponent(tag)}/posts`, { signal }, { limit, cursor }) }
+  tagFollowers(tag: string, limit = 20, cursor?: string, signal?: AbortSignal) { return this.request<Collection<UserReference>>(`/tags/${encodeURIComponent(tag)}/followers`, { signal }, { limit, cursor }) }
   requestCode(email: string) { return this.request<Envelope<{ sent: boolean }>>('/auth/request', { method: 'POST', body: JSON.stringify({ email }) }) }
   verifyCode(email: string, code: string) { return this.request<Envelope<Session>>('/auth/verify', { method: 'POST', body: JSON.stringify({ email, code }) }) }
   revoke() { return this.request<Envelope<{ revoked: boolean }>>('/auth/session', { method: 'DELETE' }) }

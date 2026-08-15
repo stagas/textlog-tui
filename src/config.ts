@@ -1,10 +1,10 @@
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import type { ThemeName } from './types'
+import type { FeedKind, ThemeName } from './types'
 
 export const DEFAULT_URL = 'https://textlog.cc'
-export type Config = { baseUrl: string; theme: ThemeName; token?: string }
+export type Config = { baseUrl: string; theme: ThemeName; token?: string; lastTab?: FeedKind }
 
 export function normalizeBaseUrl(value: string): string {
   let url: URL
@@ -29,6 +29,7 @@ export async function loadConfig(env: Record<string, string | undefined> = proce
     baseUrl: normalizeBaseUrl(env.TEXTLOG_URL || stored.baseUrl || DEFAULT_URL),
     theme: ['auto', 'light', 'dark'].includes(theme) ? theme as ThemeName : 'auto',
     token: env.TEXTLOG_TOKEN || stored.token,
+    lastTab: ['for-you', 'to-me', 'hot', 'latest'].includes(stored.lastTab || '') ? stored.lastTab : undefined,
   }
 }
 
