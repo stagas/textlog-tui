@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import type { FeedKind, ThemeName } from './types'
 
 export const DEFAULT_URL = 'https://textlog.cc'
@@ -8,7 +8,12 @@ export type Config = { baseUrl: string; theme: ThemeName; token?: string; lastTa
 
 export function normalizeBaseUrl(value: string): string {
   let url: URL
-  try { url = new URL(value) } catch { throw new Error('Textlog URL must be a valid HTTP(S) URL') }
+  try {
+    url = new URL(value)
+  }
+  catch {
+    throw new Error('Textlog URL must be a valid HTTP(S) URL')
+  }
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Textlog URL must use HTTP or HTTPS')
   url.pathname = url.pathname.replace(/\/+$/, '')
   if (url.search || url.hash) throw new Error('Textlog URL cannot include a query or fragment')
@@ -16,14 +21,19 @@ export function normalizeBaseUrl(value: string): string {
 }
 
 export function configPath(env: Record<string, string | undefined> = process.env): string {
-  if (process.platform === 'win32') return join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'textlog', 'config.json')
+  if (process.platform === 'win32') {
+    return join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'textlog', 'config.json')
+  }
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'textlog', 'config.json')
   return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'textlog', 'config.json')
 }
 
 export async function loadConfig(env: Record<string, string | undefined> = process.env): Promise<Config> {
   let stored: Partial<Config> = {}
-  try { stored = JSON.parse(await readFile(configPath(env), 'utf8')) as Partial<Config> } catch {}
+  try {
+    stored = JSON.parse(await readFile(configPath(env), 'utf8')) as Partial<Config>
+  }
+  catch {}
   const theme = env.NO_COLOR !== undefined ? 'light' : (env.TEXTLOG_THEME || stored.theme || 'auto')
   return {
     baseUrl: normalizeBaseUrl(env.TEXTLOG_URL || stored.baseUrl || DEFAULT_URL),

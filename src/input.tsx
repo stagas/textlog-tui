@@ -1,5 +1,5 @@
-import React, { createContext, useContext } from 'react'
 import { useInput } from 'ink'
+import React, { createContext, useContext } from 'react'
 
 const ScreenInputContext = createContext(true)
 

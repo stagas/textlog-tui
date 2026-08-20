@@ -9,10 +9,13 @@ export function useRemote<T>(loader: (signal: AbortSignal) => Promise<T>, depend
   const reload = useCallback(() => setNonce(x => x + 1), [])
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError(undefined)
-    loader(controller.signal).then(setData).catch(error => { if (error?.name !== 'AbortError') setError(errorMessage(error)) }).finally(() => setLoading(false))
+    setLoading(true)
+    setError(undefined)
+    loader(controller.signal).then(setData).catch(error => {
+      if (error?.name !== 'AbortError') setError(errorMessage(error))
+    }).finally(() => setLoading(false))
     return () => controller.abort()
-  // dependencies are intentionally supplied by callers as stable primitives
+    // dependencies are intentionally supplied by callers as stable primitives
   }, [...dependencies, nonce])
   return { data, error, loading, reload, setData }
 }

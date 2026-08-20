@@ -1,4 +1,6 @@
-export function codePointLength(value: string) { return Array.from(value).length }
+export function codePointLength(value: string) {
+  return Array.from(value).length
+}
 export function validatePost(value: string): string | null {
   if (!value.trim()) return 'Write something first'
   if (codePointLength(value) > 280) return 'Notes can be at most 280 characters'
@@ -13,9 +15,15 @@ export function relativeTime(value: string, now = Date.now()) {
   if (seconds < 86400 * 30) return `${Math.floor(seconds / 86400)}d`
   return new Date(value).toISOString().slice(0, 10)
 }
-export function redact(value: string, token?: string) { return token ? value.split(token).join('[redacted]') : value }
+export function redact(value: string, token?: string) {
+  return token ? value.split(token).join('[redacted]') : value
+}
 export async function openBrowser(url: string) {
-  const command = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url]
+  const command = process.platform === 'darwin'
+    ? ['open', url]
+    : process.platform === 'win32'
+    ? ['cmd', '/c', 'start', '', url]
+    : ['xdg-open', url]
   Bun.spawn(command, { stdout: 'ignore', stderr: 'ignore' }).unref()
 }
 import type { Post, Reply } from './types'
@@ -45,7 +53,8 @@ export function buildReplyThread(root: Post, replies: Reply[]): { post: Post; de
     if (visited.has(reply.id)) continue
     visited.add(reply.id)
     const loadedChildren = children.get(reply.id)?.length || 0
-    thread.push({ post: reply, depth: Math.max(1, reply.depth), moreCount: loadedChildren === 0 ? reply.reply_count : 0 })
+    thread.push({ post: reply, depth: Math.max(1, reply.depth),
+      moreCount: loadedChildren === 0 ? reply.reply_count : 0 })
     appendChildren(reply.id, Math.max(1, reply.depth) + 1)
   }
   return thread
