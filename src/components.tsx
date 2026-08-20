@@ -106,14 +106,16 @@ export function tokenizeRichText(body: string): RichToken[] {
 }
 
 export function RichText(
-  { body, p, muted = false, focusedTarget = -1, color, literal = false }: { body: string; p: Palette; muted?: boolean;
-    focusedTarget?: number; color?: string; literal?: boolean },
+  { body, p, muted = false, focusedTarget = -1, color, literal = false, singleLine = false }: { body: string;
+    p: Palette; muted?: boolean; focusedTarget?: number; color?: string; literal?: boolean; singleLine?: boolean },
 ) {
   let targetIndex = -1
   const safeBody = terminalSafeText(body)
-  if (literal) return <Text color={color || (muted ? p.muted : p.ink)} wrap="wrap">{safeBody}</Text>
+  if (literal) return (
+    <Text color={color || (muted ? p.muted : p.ink)} wrap={singleLine ? 'truncate' : 'wrap'}>{safeBody}</Text>
+  )
   return (
-    <Text color={color || (muted ? p.muted : p.ink)} wrap="wrap">
+    <Text color={color || (muted ? p.muted : p.ink)} wrap={singleLine ? 'truncate' : 'wrap'}>
       {tokenizeRichText(safeBody).map((token, index) => {
         const interactive = token.kind === 'link' || token.kind === 'reference'
         if (interactive) targetIndex++
@@ -173,8 +175,12 @@ export function Note({
   bordered = true,
   muted = false,
   bodyColor,
+  bodyLines,
+  metaContext,
+  hideBody = false,
 }: { post: Post; parent?: Post | null; selected?: boolean; p: Palette; context?: string; focusedTarget?: number;
-  height?: number; attachBottom?: boolean; bordered?: boolean; muted?: boolean; bodyColor?: string })
+  height?: number; attachBottom?: boolean; bordered?: boolean; muted?: boolean; bodyColor?: string;
+  bodyLines?: string[]; metaContext?: string; hideBody?: boolean })
 {
   const replies = `${post.reply_count} ${post.reply_count === 1 ? 'reply' : 'replies'}`
   return (
@@ -184,15 +190,21 @@ export function Note({
     >
       <Box>
         <Text color={p.accentDark} inverse={focusedTarget === 0} wrap="truncate-end">@{post.author.handle}</Text>
-        <Text></Text>
+        {metaContext && <Text color={p.muted}> {metaContext}:</Text>}
+        <Text>  </Text>
         <Text color={p.accentDark} inverse={focusedTarget === 1} wrap="truncate-end">
           {relativeTime(post.created_at)} · {replies}
         </Text>
-        <Text color={p.accentDark}></Text>
+        <Text>  </Text>
         <Text color={p.accentDark} inverse={focusedTarget === 2}>reply</Text>
       </Box>
-      <RichText body={post.body} p={p} muted={muted} color={bodyColor}
-        focusedTarget={focusedTarget >= 3 ? focusedTarget - 3 : -1} literal={isAsciiArtPost(post)} />
+      {!hideBody && (bodyLines
+        ? bodyLines.map((line, index) => (
+          <RichText key={index} body={line || ' '} p={p} muted={muted} color={bodyColor} singleLine
+            focusedTarget={focusedTarget >= 3 ? focusedTarget - 3 : -1} literal={isAsciiArtPost(post)} />
+        ))
+        : <RichText body={post.body} p={p} muted={muted} color={bodyColor}
+          focusedTarget={focusedTarget >= 3 ? focusedTarget - 3 : -1} literal={isAsciiArtPost(post)} />)}
       {parent && (
         <Text color={p.muted} wrap="truncate">
           ↳ @{parent.author.handle}: {terminalSafeText(parent.body).replace(/\s+/g, ' ')}
@@ -204,8 +216,8 @@ export function Note({
 }
 
 export function PartialNote(
-  { post, p, height, bodyLines, edge }: { post: Post; p: Palette; height: number; bodyLines: string[];
-    edge: 'top' | 'bottom' },
+  { post, p, height, bodyLines, edge, metaContext }: { post: Post; p: Palette; height: number; bodyLines: string[];
+    edge: 'top' | 'bottom'; metaContext?: string },
 ) {
   if (height <= 1) {
     return (
@@ -219,7 +231,7 @@ export function PartialNote(
         <Box height={2} flexShrink={0} paddingX={1} flexDirection="column" borderStyle="round" borderBottom={false}
           borderColor={p.bg}
         >
-          <PartialNoteMeta post={post} p={p} />
+          <PartialNoteMeta post={post} p={p} metaContext={metaContext} />
         </Box>
       )
     }
@@ -228,7 +240,7 @@ export function PartialNote(
       <Box height={height} flexShrink={0} overflowY="hidden" flexDirection="column" paddingX={1} borderStyle="round"
         borderBottom={false} borderColor={p.bg}
       >
-        <PartialNoteMeta post={post} p={p} />
+        <PartialNoteMeta post={post} p={p} metaContext={metaContext} />
         {bodyLines.slice(0, bodyCapacity).map((line, index) => <Text key={index} wrap="truncate">{line}</Text>)}
       </Box>
     )
@@ -244,12 +256,14 @@ export function PartialNote(
   )
 }
 
-function PartialNoteMeta({ post, p }: { post: Post; p: Palette }) {
+function PartialNoteMeta({ post, p, metaContext }: { post: Post; p: Palette; metaContext?: string }) {
   const replies = `${post.reply_count} ${post.reply_count === 1 ? 'reply' : 'replies'}`
   return (
     <Text wrap="truncate">
       <Text color={p.accentDark}>@{post.author.handle}</Text>
-      <Text color={p.accentDark}>{relativeTime(post.created_at)} · {replies} reply</Text>
+      {metaContext && <Text color={p.muted}> {metaContext}:</Text>}
+      <Text>  </Text>
+      <Text color={p.accentDark}>{relativeTime(post.created_at)} · {replies}</Text>
     </Text>
   )
 }
@@ -309,7 +323,7 @@ export function Editor(
       <Box borderStyle="round" borderColor={p.accent} paddingX={1} minHeight={multiline ? 5 : 1}>
         <Text>
           {rendered}
-          <Text inverse></Text>
+          <Text inverse> </Text>
         </Text>
       </Box>
       <Text color={p.muted}>

@@ -148,7 +148,7 @@ function PartialMetaLine({ post, s }: { post: Post; s: Shared }) {
   const replies = `${post.reply_count} ${post.reply_count === 1 ? 'reply' : 'replies'}`
   return (
     <Text color={s.p.accentDark} wrap="truncate">
-      @{post.author.handle} {relativeTime(post.created_at)} · {replies} reply
+      @{post.author.handle}  {relativeTime(post.created_at)} · {replies}
     </Text>
   )
 }
@@ -177,12 +177,15 @@ function PartialQuotedCard({ owner, quote, height, ownerBodyLines, quoteBodyLine
       borderColor={s.p.bg}
     >
       {showOwnerMeta && <PartialMetaLine post={owner} s={s} />}
-      {visibleOwnerBody.map((line, index) => <Text key={`owner-${index}`} wrap="truncate">{line}</Text>)}
+      {visibleOwnerBody.map((line, index) => (
+        <RichText key={`owner-${index}`} body={line || ' '} p={s.p} literal={isAsciiArtPost(owner)} />
+      ))}
       <Box height={visibleQuoteRows} paddingLeft={2} flexShrink={0}>
         <Box height={visibleQuoteRows} flexGrow={1} flexDirection="column" backgroundColor={s.p.quoteBg}>
           {showQuoteMeta && <PartialMetaLine post={quote} s={s} />}
           {visibleQuoteBody.map((line, index) => (
-            <Text key={`quote-${index}`} color={s.p.quoteText} wrap="truncate">{line}</Text>
+            <RichText key={`quote-${index}`} body={line || ' '} p={s.p} muted color={s.p.quoteText}
+              literal={isAsciiArtPost(quote)} />
           ))}
         </Box>
       </Box>
@@ -201,8 +204,11 @@ function PostList({
   quotes,
   tops,
   parents,
+  metaContexts,
+  compact,
 }: { posts: Post[]; selected: number; s: Shared; empty?: string; focusedTarget?: number; depths?: number[];
-  moreCounts?: number[]; quotes?: boolean[]; tops?: boolean[]; parents?: (Post | null | undefined)[] })
+  moreCounts?: number[]; quotes?: boolean[]; tops?: boolean[]; parents?: (Post | null | undefined)[];
+  metaContexts?: (string | undefined)[]; compact?: (boolean | undefined)[] })
 {
   const screenActive = useScreenActive()
   const viewportRef = useRef<DOMElement | null>(null)
@@ -223,24 +229,28 @@ function PostList({
   const postDepth = (index: number) => Math.max(0, depths?.[index] || 0)
   const contentWidth = (index: number) =>
     Math.max(1, (viewport.hasMeasured ? viewport.width : 80) - 4 - postDepth(index) * replyIndent)
+  const wrappedBodyLines = (post: Post, width: number) => {
+    const literal = isAsciiArtPost(post)
+    const safeBody = terminalSafeText(post.body)
+    const body = literal ? safeBody : tokenizeRichText(safeBody).map(token => token.text).join('')
+    // Ordinary text follows HTML-like wrapping: the separator at a soft wrap
+    // belongs to neither line. Literal ASCII art keeps all of its whitespace.
+    return wrapAnsi(body || ' ', Math.max(1, width), { trim: !literal, hard: true }).split('\n')
+  }
   const quoteRows = (index: number) => {
     const quote = quotes?.[index + 1] ? posts[index + 1] : undefined
     if (!quote) return 0
-    const safeBody = terminalSafeText(quote.body)
-    const body = isAsciiArtPost(quote) ? safeBody : tokenizeRichText(safeBody).map(token => token.text).join('')
     // One metadata row plus the wrapped quote body.
-    return 1
-      + wrapAnsi(body || ' ', Math.max(1, contentWidth(index) - 2), { trim: false, hard: true }).split('\n').length
+    return 1 + wrappedBodyLines(quote, contentWidth(index) - 2).length
   }
   const noteHeight = (index: number) => {
     if (quotes?.[index] && index > 0) return 0
     if (moreCounts?.[index] || quotes?.[index] || tops?.[index]) return 1
     const post = posts[index]
     if (!post) return 0
-    const safeBody = terminalSafeText(post.body)
-    const rendered = isAsciiArtPost(post) ? safeBody : tokenizeRichText(safeBody).map(token => token.text).join('')
+    if (compact?.[index]) return 3
     // Border (2), one compact username/meta row (1), and wrapped body rows.
-    return wrapAnsi(rendered || ' ', contentWidth(index), { trim: false, hard: true }).split('\n').length + 3
+    return wrappedBodyLines(post, contentWidth(index)).length + 3
       + quoteRows(index) + (parents?.[index] ? 1 : 0)
   }
   const endFrom = (from: number) => {
@@ -306,24 +316,12 @@ function PostList({
   const partialHeight = bottomAnchored ? Math.max(0, availableRows - wholeRows) : 0
   const partialPost = bottomAnchored ? posts[renderStart - 1] : undefined
   const partialLines = partialPost
-    ? wrapAnsi(
-      (isAsciiArtPost(partialPost)
-        ? terminalSafeText(partialPost.body)
-        : tokenizeRichText(terminalSafeText(partialPost.body)).map(token => token.text).join('')) || ' ',
-      contentWidth(renderStart - 1),
-      { trim: false, hard: true },
-    ).split('\n')
+    ? wrappedBodyLines(partialPost, contentWidth(renderStart - 1))
     : []
   const partialOwnerIndex = quotes?.[renderStart - 1] ? renderStart - 2 : -1
   const partialOwner = partialOwnerIndex >= 0 ? posts[partialOwnerIndex] : undefined
   const partialOwnerLines = partialOwner
-    ? wrapAnsi(
-      (isAsciiArtPost(partialOwner)
-        ? terminalSafeText(partialOwner.body)
-        : tokenizeRichText(terminalSafeText(partialOwner.body)).map(token => token.text).join('')) || ' ',
-      contentWidth(partialOwnerIndex),
-      { trim: false, hard: true },
-    ).split('\n')
+    ? wrappedBodyLines(partialOwner, contentWidth(partialOwnerIndex))
     : []
   const visibleRows = Array.from({ length: end - renderStart },
     (_, offset) => Math.min(noteHeight(renderStart + offset), availableRows))
@@ -331,13 +329,7 @@ function PostList({
   const bottomPartialHeight = bottomAnchored ? 0 : Math.max(0, availableRows - visibleRows)
   const bottomPartialPost = bottomPartialHeight > 0 ? posts[end] : undefined
   const bottomPartialLines = bottomPartialPost
-    ? wrapAnsi(
-      (isAsciiArtPost(bottomPartialPost)
-        ? terminalSafeText(bottomPartialPost.body)
-        : tokenizeRichText(terminalSafeText(bottomPartialPost.body)).map(token => token.text).join('')) || ' ',
-      contentWidth(end),
-      { trim: false, hard: true },
-    ).split('\n')
+    ? wrappedBodyLines(bottomPartialPost, contentWidth(end))
     : []
   const withReplyGuide = (content: React.ReactNode, index: number, height: number) =>
     postDepth(index) > 0
@@ -381,12 +373,13 @@ function PostList({
               paddingX={1} borderStyle="single" borderColor={index === selected || quoteSelected ? s.p.accent : s.p.bg}
             >
               <Note height={Math.max(1, height - quoteHeight - 2)} post={post} selected={false}
-                focusedTarget={index === selected ? focusedTarget : -1} p={s.p} bordered={false} />
+                focusedTarget={index === selected ? focusedTarget : -1} p={s.p} bordered={false}
+                bodyLines={wrappedBodyLines(post, contentWidth(index))} metaContext={metaContexts?.[index]} />
               <Box width="100%" paddingLeft={2} height={quoteHeight}>
                 <Box flexGrow={1} height={quoteHeight} backgroundColor={quoteSelected ? s.p.soft : s.p.quoteBg}>
                   <Note height={quoteHeight} post={quote} selected={quoteSelected}
                     focusedTarget={quoteSelected ? focusedTarget : -1} p={s.p} bordered={false} muted
-                    bodyColor={s.p.quoteText} />
+                    bodyColor={s.p.quoteText} bodyLines={wrappedBodyLines(quote, contentWidth(index) - 2)} />
                 </Box>
               </Box>
             </Box>
@@ -414,7 +407,9 @@ function PostList({
           )
           : (
             <Note height={height} post={post} parent={parents?.[index]} selected={index === selected}
-              focusedTarget={index === selected ? focusedTarget : -1} p={s.p} attachBottom={quotes?.[index + 1]} />
+              focusedTarget={index === selected ? focusedTarget : -1} p={s.p} attachBottom={quotes?.[index + 1]}
+              bodyLines={wrappedBodyLines(post, contentWidth(index))} metaContext={metaContexts?.[index]}
+              hideBody={compact?.[index]} />
           )
         return (
           <React.Fragment key={tops?.[index]
@@ -443,7 +438,7 @@ function PostList({
         </Box>, end, 1)
         : withReplyGuide(
           <PartialNote edge="bottom" post={bottomPartialPost} height={bottomPartialHeight}
-            bodyLines={bottomPartialLines} p={s.p} />,
+            bodyLines={bottomPartialLines} p={s.p} metaContext={metaContexts?.[end]} />,
           end,
           bottomPartialHeight,
         ))}
@@ -502,9 +497,11 @@ function usePostNavigation(posts: Post[], selected: number, setSelected: React.D
 {
   const [target, setTarget] = useState(-1)
   const focused = posts[selected]
-  const targets = moreParents?.[selected] ? [] : targetsForPost(focused)
+  const profileOnly = !!focused && focused.id < 0
+  const targets = moreParents?.[selected] ? [] : profileOnly ? targetsForPost(focused).slice(0, 1) : targetsForPost(focused)
   const activate = () => {
     if (moreParents?.[selected]) return s.push({ kind: 'post', id: moreParents[selected]! })
+    if (profileOnly && focused) return s.push({ kind: 'profile', handle: focused.author.handle })
     const item = targets[target]
     if (!focused || !item) return focused && s.push({ kind: 'post', id: focused.id })
     if (item.kind === 'handle') s.push({ kind: 'profile', handle: focused.author.handle })
@@ -517,7 +514,8 @@ function usePostNavigation(posts: Post[], selected: number, setSelected: React.D
   useListKeys(posts, selected, value => {
     setSelected(current => typeof value === 'function' ? value(current) : value)
     setTarget(-1)
-  }, s, nextPage, reload, activate, previousPage, index => Boolean(moreParents?.[index]), enabled, onUpFromFirst)
+  }, s, nextPage, reload, activate, previousPage,
+  index => Boolean(moreParents?.[index]) || (posts[index]?.id || 0) < 0, enabled, onUpFromFirst)
   useScreenInput((_input, key) => {
     if (!enabled || !key.tab || !targets.length) return
     setTarget(current =>
@@ -547,15 +545,54 @@ function FeedScreen({ kind, s }: { kind: FeedKind; s: Shared }) {
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState(0)
   const cursor = cursors[page]
-  const remote = useRemote<Collection<Post>>(async signal => {
-    if (kind === 'latest') return s.api.latest(20, cursor, signal)
-    if (kind === 'hot') return s.api.hot(20, cursor, signal)
+  const remote = useRemote<Collection<{ post: Post; metaContext?: string; compact?: boolean }>>(async signal => {
+    if (kind === 'latest' || kind === 'hot') {
+      const feed = kind === 'latest'
+        ? await s.api.latest(20, cursor, signal)
+        : await s.api.hot(20, cursor, signal)
+      return { ...feed, data: feed.data.map(post => ({ post })) }
+    }
     const activities = kind === 'for-you'
       ? await s.api.forYou(20, cursor, signal)
       : await s.api.toMe(20, cursor, signal)
-    return { data: activities.data.map(activity => activity.payload).filter(isPost), pagination: activities.pagination }
+    const data = activities.data.flatMap((activity, index) => {
+      if (isPost(activity.payload)) {
+        const metaContext = activity.type === 'reply'
+          ? 'replied to you'
+          : activity.type === 'mention'
+          ? 'mentioned you'
+          : undefined
+        return [{ post: activity.payload, metaContext }]
+      }
+      const payload = activity.payload as { actor?: { handle?: string; url?: string; api_url?: string };
+        target?: { handle?: string; tag?: string } }
+      const actor = payload.actor
+      if (!actor?.handle) return []
+      const addressedToViewer = activity.type === 'user_follow'
+        && payload.target?.handle?.toLowerCase() === s.me?.handle.toLowerCase()
+      const metaContext = addressedToViewer
+        ? 'followed you'
+        : activity.type === 'user_follow' && payload.target?.handle
+        ? `followed @${payload.target.handle}`
+        : activity.type === 'tag_follow' && payload.target?.tag
+        ? `followed #${payload.target.tag}`
+        : activity.type === 'signup'
+        ? 'signed up'
+        : undefined
+      if (!metaContext) return []
+      const post: Post = { id: -(page * 1000 + index + 1), top_id: null, parent_id: null, body: '',
+        created_at: activity.created_at, reply_count: 0, tags: [], mentions: [], url: actor.url || '',
+        api_url: actor.api_url || '', author: { handle: actor.handle, url: actor.url || '', api_url: actor.api_url || '' } }
+      return [{ post, metaContext, compact: true }]
+    })
+    return { data, pagination: activities.pagination }
   }, [s.api, kind, cursor])
-  const entries = withParentQuotes(remote.data?.data || [])
+  const entries = (remote.data?.data || []).flatMap(item => [
+    { post: item.post, depth: 0, quote: false, parentId: undefined as number | undefined,
+      metaContext: item.metaContext, compact: item.compact },
+    ...(item.post.parent ? [{ post: item.post.parent, depth: 1, quote: true, parentId: undefined,
+      metaContext: undefined, compact: false }] : []),
+  ])
   const posts = entries.map(entry => entry.post)
   const next = () => {
     const nextCursor = remote.data?.pagination.next_cursor
@@ -580,7 +617,8 @@ function FeedScreen({ kind, s }: { kind: FeedKind; s: Shared }) {
         ? <Message text={remote.error} error p={s.p} />
         : (
           <PostList posts={posts} depths={entries.map(entry => entry.depth)} quotes={entries.map(entry => entry.quote)}
-            selected={selected} focusedTarget={target} s={s} />
+            selected={selected} focusedTarget={target} s={s} metaContexts={entries.map(entry => entry.metaContext)}
+            compact={entries.map(entry => entry.compact)} />
         )}
       <Pagination page={page} previous={page > 0} next={!!remote.data?.pagination.next_cursor} loading={remote.loading}
         s={s} />
