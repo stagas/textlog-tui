@@ -114,7 +114,7 @@ describe('domain helpers', () => {
   test('validates Unicode note limits', () => {
     expect(codePointLength('🌱')).toBe(1)
     expect(validatePost('')).toBeTruthy()
-    expect(validatePost('x'.repeat(281))).toContain('280')
+    expect(validatePost('x'.repeat(501))).toContain('500')
     expect(validatePost(Array(11).fill('x').join('\n'))).toContain('10 lines')
     expect(validatePost('hello')).toBeNull()
   })

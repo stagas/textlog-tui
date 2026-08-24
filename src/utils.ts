@@ -3,7 +3,7 @@ export function codePointLength(value: string) {
 }
 export function validatePost(value: string): string | null {
   if (!value.trim()) return 'Write something first'
-  if (codePointLength(value) > 280) return 'Notes can be at most 280 characters'
+  if (codePointLength(value) > 500) return 'Notes can be at most 500 characters'
   if (value.split('\n').length > 10) return 'Notes can be at most 10 lines'
   return null
 }
