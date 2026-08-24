@@ -1116,7 +1116,7 @@ function ComposeScreen({ parent, edit, s }: { parent?: Post; edit?: Post; s: Sha
       onSubmit={submit}
       p={s.p}
       multiline
-      maxLength={280}
+      maxLength={500}
     />
   )
 }
